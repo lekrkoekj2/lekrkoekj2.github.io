@@ -43,14 +43,8 @@
       min-width: 0
     }
 
-    html {
-      overflow: auto
-    }
-
     body {
       margin: 0;
-      min-height: 100vh;
-      overflow: clip; /* the sticker flies off the page without causing scroll bars */
       background: var(--bg);
       color: var(--ink);
       font: 18px/1.5 Rubik, system-ui, Segoe UI, Arial, sans-serif;
@@ -353,7 +347,6 @@
         display: flex;
         justify-content: center;
         padding: 4px 0 10px;
-        perspective: 1000px;
         position: relative
       }
 
@@ -365,9 +358,7 @@
         background: #fff;
         border-radius: 4px;
         box-shadow: 0 0 0 1px #b8bec4, 0 1px 0 1px #dfe3e6, 0 3px 0 1px #c3c9ce, 0 12px 24px -6px #0004;
-        overflow: hidden;
-        transform-style: preserve-3d;
-        will-change: transform
+        overflow: hidden
       }
 
       /* side by side: the preview takes the height the settings leave over */
@@ -412,13 +403,26 @@
         }
       }
 
+      /* the flying label, drawn on top of everything */
+      #fly {
+        position: fixed;
+        inset: 0;
+        width: 100vw;
+        height: 100vh;
+        z-index: 30;
+        pointer-events: none
+      }
+
       @media print {
+
+        #fly {
+          display: none
+        }
 
         html,
         body {
           width: 89mm;
           height: 36mm;
-          min-height: 0;
           margin: 0;
           padding: 0;
           background: #fff;
@@ -824,25 +828,147 @@
         $('padv').textContent = $('pad').value; draw();
       }));
 
+      // ---- Print animation: the label lifts off, curls like it came off a roll, and flies to the bottom right. There its
+      // right end is pulled off the screen, flat, as if by the printer. The curl that is left flattens along the way.
+      const FLIGHT = 550, PULL = 1700; // ms
+      const FLY = FLIGHT + PULL, GRAB = FLIGHT / FLY;
+      const clamp = (v, a = 0, b = 1) => Math.min(b, Math.max(a, v));
+      const part = (t, a, b) => clamp((t - a) / (b - a)); // progress of t from a to b, 0 to 1
+      const smooth = v => v * v * (3 - 2 * v);
+      const mix = (a, b, v) => a + (b - a) * v;
+
+      // What the flying label looks like: the print, with the paper around the die-cut label slightly darker.
+      function labelTexture() {
+        const c = document.createElement('canvas'), g = c.getContext('2d');
+        c.width = W; c.height = H;
+        g.drawImage(cv, 0, 0);
+        const w = LABEL.w * PX, h = LABEL.h * PX, x = (W - w) / 2, y = (H - h) / 2;
+        g.beginPath(); g.rect(0, 0, W, H); g.roundRect(x, y, w, h, LABEL.r * PX);
+        g.fillStyle = 'rgba(60,65,60,.07)'; g.fill('evenodd');
+        g.beginPath(); g.roundRect(x, y, w, h, LABEL.r * PX);
+        g.lineWidth = 3; g.strokeStyle = 'rgba(90,100,105,.45)'; g.stroke();
+        return c;
+      }
+
+      // Position and shape at time t (0 to 1), between the preview (from) and the edge of the screen (to).
+      function pose(t, from, to) {
+        const f = part(t, 0, GRAB), go = smooth(f), air = Math.sin(Math.PI * f) ** 2;
+        // Sideways, the flight ends at exactly the speed of the pull, so there is no hitch in between.
+        const out = to.w * 1.02, speed = out * FLIGHT / PULL / (to.x - from.x);
+        const goX = go + speed * f * f * (f - 1);
+        const pull = part(t, GRAB, 1); // steady, like the printer's motor
+        return {
+          x: mix(from.x, to.x, goX) + pull * out,
+          y: mix(from.y, to.y, go ** 1.3) - .04 * innerHeight * air,
+          w: mix(from.w, to.w, go),
+          lift: air * .1 * from.w,
+          curl: 3.3 * smooth(part(f, 0, .8)) * (1 - .35 * pull), // how strongly it bends, radians over the full length
+          held: smooth(part(f, .2, 1)),                          // 0 = flying freely, 1 = held flat by its right end
+          bent: .78 * (1 - pull),                                // the part, from the left, that still bends when held
+          rx: .8 * smooth(part(f, 0, .8)) * (1 - .6 * pull), ry: -.35 * air, rz: .28 * air
+        };
+      }
+
+      const shadow = document.createElement('canvas');
+      function drawFlying(g, tex, q) {
+        const N = 72, DIST = 1600, ds = q.w / N, hh = q.w * H / W / 2;
+        // Follow the bend from the left end to the right end.
+        const pts = [];
+        let px = 0, pz = 0;
+        const angle = u => q.curl * mix(u - .5, -Math.max(0, q.bent - u), q.held);
+        for (let i = 0; i <= N; i++) {
+          pts.push({ x: px, z: pz, a: angle(i / N) });
+          const a = angle((i + .5) / N);
+          px += Math.cos(a) * ds; pz -= Math.sin(a) * ds;
+        }
+        // The point that follows the path: the middle in flight, the right end once that is held.
+        const mid = k => mix(pts.reduce((v, o) => v + o[k], 0) / pts.length, pts[N][k], q.held);
+        const mx = mid('x'), mz = mid('z');
+        const [sx, cx, sy, cy, sz, cz] = [q.rx, q.ry, q.rz].flatMap(a => [Math.sin(a), Math.cos(a)]);
+        const turn = (x, y, z) => {
+          [y, z] = [y * cx - z * sx, y * sx + z * cx];
+          [x, z] = [x * cy + z * sy, z * cy - x * sy];
+          return [x * cz - y * sz, x * sz + y * cz, z];
+        };
+        const top = pts.map(o => turn(o.x - mx, -hh, o.z - mz)), bot = pts.map(o => turn(o.x - mx, hh, o.z - mz));
+        // The page is the table: the lowest point of the label is never below it.
+        const low = Math.min(...top.map(o => o[2]), ...bot.map(o => o[2]));
+        for (const o of [...top, ...bot]) o[2] += q.lift - low;
+        const project = ([x, y, z]) => { const f = DIST / (DIST - z); return [q.x + x * f, q.y + y * f]; };
+        const T = top.map(project), B = bot.map(project);
+
+        // shadow: further away and softer the higher the label is. Drawn small and scaled up, which is much faster.
+        const SMALL = 8, sg = shadow.getContext('2d');
+        shadow.width = Math.ceil(innerWidth / SMALL); shadow.height = Math.ceil(innerHeight / SMALL); // also clears it
+        const high = Math.max(...top.map(o => o[2]), ...bot.map(o => o[2]));
+        sg.filter = `blur(${(4 + high * .06) / SMALL}px)`;
+        sg.fillStyle = `rgba(0,0,0,${.34 - .14 * clamp(high / 400)})`;
+        sg.beginPath();
+        for (const [x, y, z] of [...top, ...bot.slice().reverse()]) sg.lineTo((q.x + x + z * .22) / SMALL, (q.y + y + 4 + z * .4) / SMALL);
+        sg.fill();
+        g.drawImage(shadow, 0, 0, shadow.width * SMALL, shadow.height * SMALL);
+
+        // strips, furthest first
+        const strips = [];
+        for (let i = 0; i < N; i++) strips.push([i, top[i][2] + top[i + 1][2] + bot[i][2] + bot[i + 1][2]]);
+        strips.sort((a, b) => a[1] - b[1]);
+        const tw = W / N;
+        for (const [i] of strips) {
+          const [a, b, c, d] = [T[i], T[i + 1], B[i + 1], B[i]];
+          const front = (b[0] - a[0]) * (d[1] - a[1]) - (b[1] - a[1]) * (d[0] - a[0]) > 0;
+          const ang = (pts[i].a + pts[i + 1].a) / 2, n = turn(Math.sin(ang), 0, Math.cos(ang));
+          const light = (n[0] * -.35 + n[1] * -.5 + n[2] * .79) * (front ? 1 : -1) - .79; // 0 when lying flat
+          const shade = light < 0 ? `rgba(25,32,40,${Math.min(.55, -light * .5)})` : `rgba(255,255,255,${light * .9})`;
+          if (front) {
+            g.save();
+            // Put the strip of the print on the quad; a little wider so no gaps show between strips.
+            const over = i < N - 1 ? 4 : 0;
+            g.transform((b[0] - a[0]) / tw, (b[1] - a[1]) / tw, (d[0] - a[0] + c[0] - b[0]) / 2 / H, (d[1] - a[1] + c[1] - b[1]) / 2 / H, a[0], a[1]);
+            g.drawImage(tex, i * tw, 0, tw + over, H, 0, 0, tw + over, H);
+            g.fillStyle = shade; g.fillRect(0, 0, tw + over, H);
+            g.restore();
+          } else {
+            const v = Math.round(228 * (1 + Math.min(0, light) * .45));
+            g.beginPath(); g.moveTo(...a); g.lineTo(...b); g.lineTo(...c); g.lineTo(...d); g.closePath();
+            g.fillStyle = g.strokeStyle = `rgb(${v},${v},${v - 5})`; g.lineWidth = 1; g.fill(); g.stroke();
+          }
+          // paper edge
+          g.strokeStyle = '#aab1b7'; g.lineWidth = 1.2;
+          g.beginPath(); g.moveTo(...a); g.lineTo(...b); g.moveTo(...d); g.lineTo(...c);
+          if (i === 0) { g.moveTo(...a); g.lineTo(...d); }
+          if (i === N - 1) { g.moveTo(...b); g.lineTo(...c); }
+          g.stroke();
+        }
+      }
+
       let busy = false;
       function sendToPrinter() {
         if (busy || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
         busy = true;
-        const st = $('sticker'), r = st.getBoundingClientRect();
-        const dx = innerWidth + r.width * 0.3 - (r.left + r.width / 2);
-        const dy = innerHeight + r.height * 0.6 - (r.top + r.height / 2);
-        st.style.position = 'relative'; st.style.zIndex = 30;
-        const sh = (y, b, a) => `0 0 0 1px #b8bec4,0 1px 0 1px #dfe3e6,0 3px 0 1px #c3c9ce,0 ${y}px ${b}px -6px rgba(0,0,0,${a})`;
-        const fly = st.animate([
-          { transform: 'translate3d(0,0,0) rotateX(0) rotateY(0) rotateZ(0) scale(1)', boxShadow: sh(12, 24, .27) },
-          { transform: 'translate3d(0,-18px,80px) rotateX(16deg) rotateY(-6deg) rotateZ(-2deg) scale(1)', boxShadow: sh(40, 50, .35), offset: .22, easing: 'cubic-bezier(.55,0,.75,.4)' },
-          { transform: `translate3d(${dx}px,${dy}px,40px) rotateX(48deg) rotateY(-34deg) rotateZ(24deg) scale(.45)`, boxShadow: sh(60, 60, .3) }
-        ], { duration: 1100, easing: 'cubic-bezier(.3,0,.2,1)', fill: 'forwards' });
-        fly.onfinish = () => {
-          fly.cancel(); st.style.zIndex = '';
-          st.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 300, easing: 'ease-out' });
+        const st = $('sticker'), box = st.getBoundingClientRect();
+        const c = document.createElement('canvas'), g = c.getContext('2d'), tex = labelTexture();
+        const dpr = Math.min(devicePixelRatio || 1, 2);
+        c.id = 'fly'; c.width = innerWidth * dpr; c.height = innerHeight * dpr;
+        const from = { x: box.left + box.width / 2, y: box.top + box.height / 2, w: box.width };
+        const w = Math.min(box.width * .6, innerWidth * .6), gap = 28;
+        const to = { x: innerWidth, y: innerHeight - gap - w * H / W / 2 - w * .13, w }; // leaves room for the curl to hang down
+        let start;
+        const frame = now => {
+          start ??= now;
+          const t = clamp((now - start) / FLY);
+          g.setTransform(dpr, 0, 0, dpr, 0, 0);
+          g.clearRect(0, 0, innerWidth, innerHeight);
+          drawFlying(g, tex, pose(t, from, to));
+          if (!c.isConnected) { document.body.append(c); st.style.opacity = 0; }
+          if (t >= GRAB && st.style.opacity) { // the preview comes back while the label is being pulled out
+            st.style.opacity = '';
+            st.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 200, easing: 'ease-out' });
+          }
+          if (t < 1) return requestAnimationFrame(frame);
+          c.remove();
           busy = false;
         };
+        requestAnimationFrame(frame);
       }
       $('print').onclick = () => { window.print(); sendToPrinter(); };
     }
