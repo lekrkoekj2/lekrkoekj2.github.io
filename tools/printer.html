@@ -1,4 +1,4 @@
-hopeful<!DOCTYPE html>
+<!DOCTYPE html>
 <html lang="en">
 
 <head>
@@ -411,6 +411,16 @@ hopeful<!DOCTYPE html>
         transition: opacity .2s
       }
 
+      /* A picture of the preview, only used when printing (see doPrint) */
+      #printimg {
+        display: none;
+        position: absolute;
+        top: 0;
+        left: 0;
+        width: 100%;
+        height: 100%
+      }
+
       #ph {
         position: absolute;
         top: 0;
@@ -462,9 +472,14 @@ hopeful<!DOCTYPE html>
 
         main>*:not(.preview),
         .preview>*:not(.stage),
+        .snap #cv,
         #cut,
         #ph {
           display: none !important
+        }
+
+        .snap #printimg {
+          display: block !important
         }
 
         main,
@@ -491,6 +506,7 @@ hopeful<!DOCTYPE html>
       <div class="stage">
         <div id="sticker"><canvas id="cv" width="1051" height="425"></canvas>
           <div id="ph">Paste an image URL or type some text below</div>
+          <img id="printimg" alt="">
           <div id="cut"></div>
         </div>
       </div>
@@ -1046,7 +1062,21 @@ hopeful<!DOCTYPE html>
         };
         requestAnimationFrame(frame);
       }
-      $('print').onclick = () => { window.print(); sendToPrinter(); };
+      // Old Chromium (71) doesn't print a canvas as the pixels you see, but replays the drawing for the printer, and
+      // gets the text in the wrong place. So print a picture of the preview instead. If the image comes from a site
+      // that doesn't allow taking a picture of it, fall back to printing the canvas itself.
+      function doPrint() {
+        draw();
+        const pi = $('printimg');
+        let url = '';
+        try { url = cv.toDataURL('image/png'); } catch (e) { }
+        const go = () => { window.print(); sendToPrinter(); };
+        if (!url) { document.body.classList.remove('snap'); return go(); }
+        pi.onload = () => { pi.onload = null; document.body.classList.add('snap'); go(); };
+        pi.removeAttribute('src');
+        pi.src = url;
+      }
+      $('print').onclick = doPrint;
     }
   </script>
 </body>
