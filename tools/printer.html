@@ -360,7 +360,7 @@
 
 <body>
   <main>
-    <h1>Label Printer</h1>
+    <h1>Label Printer <small style="font-size:12px;font-weight:400;color:var(--mut)">v4</small></h1>
 
     <style>
       .stage {
@@ -409,16 +409,6 @@
         border-radius: 6px;
         pointer-events: none;
         transition: opacity .2s
-      }
-
-      /* A picture of the preview, only used when printing (see doPrint) */
-      #printimg {
-        display: none;
-        position: absolute;
-        top: 0;
-        left: 0;
-        width: 100%;
-        height: 100%
       }
 
       #ph {
@@ -472,14 +462,9 @@
 
         main>*:not(.preview),
         .preview>*:not(.stage),
-        .snap #cv,
         #cut,
         #ph {
           display: none !important
-        }
-
-        .snap #printimg {
-          display: block !important
         }
 
         main,
@@ -506,7 +491,6 @@
       <div class="stage">
         <div id="sticker"><canvas id="cv" width="1051" height="425"></canvas>
           <div id="ph">Paste an image URL or type some text below</div>
-          <img id="printimg" alt="">
           <div id="cut"></div>
         </div>
       </div>
@@ -1064,17 +1048,36 @@
       }
       // Old Chromium (71) doesn't print a canvas as the pixels you see, but replays the drawing for the printer, and
       // gets the text in the wrong place. So print a picture of the preview instead. If the image comes from a site
-      // that doesn't allow taking a picture of it, fall back to printing the canvas itself.
+      // that doesn't allow taking a picture of it, fall back to printing the page itself.
+      // The picture goes on its own blank page in a hidden frame, and only that frame is printed, so nothing of this
+      // page (its layout, the canvas, the fonts) can reach the printer.
       function doPrint() {
         draw();
-        const pi = $('printimg');
         let url = '';
         try { url = cv.toDataURL('image/png'); } catch (e) { }
-        const go = () => { window.print(); sendToPrinter(); };
-        if (!url) { document.body.classList.remove('snap'); return go(); }
-        pi.onload = () => { pi.onload = null; document.body.classList.add('snap'); go(); };
-        pi.removeAttribute('src');
-        pi.src = url;
+        if (!url) { window.print(); sendToPrinter(); return; }
+        const old = $('printframe');
+        if (old) old.parentNode.removeChild(old);
+        const f = document.createElement('iframe');
+        f.id = 'printframe';
+        f.style.cssText = 'position:fixed;right:0;bottom:0;width:0;height:0;border:0';
+        document.body.appendChild(f);
+        const w = STICKER.w + 'mm', h = STICKER.h + 'mm', d = f.contentWindow.document;
+        d.open();
+        d.write('<!DOCTYPE html><html><head><style>' +
+          '@page{size:' + w + ' ' + h + ';margin:0}' +
+          'html,body{margin:0;padding:0;width:' + w + ';height:' + h + ';overflow:hidden;background:#fff}' +
+          'img{display:block;width:' + w + ';height:' + h + '}' +
+          '</style></head><body><img alt=""></body></html>');
+        d.close();
+        const pic = d.querySelector('img');
+        pic.onload = () => {
+          pic.onload = null;
+          f.contentWindow.focus();
+          f.contentWindow.print();
+          sendToPrinter();
+        };
+        pic.src = url;
       }
       $('print').onclick = doPrint;
     }
