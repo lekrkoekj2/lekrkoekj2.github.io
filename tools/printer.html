@@ -617,7 +617,6 @@
               min="-8" max="8" step="0.5" value="0"></div>
         </div>
         <button id="print" type="button" disabled>Print</button>
-        <button id="testprint" type="button">Test print</button>
       </div>
     </div>
   </main>
@@ -728,14 +727,33 @@
         if (!url || url === lastUrl) return;
         lastUrl = url;
         say('Loading…');
-        const i = new Image();
-        i.referrerPolicy = 'no-referrer';
-        i.onload = () => { if (url !== lastUrl) return; img = i; say(''); draw(); };
-        i.onerror = () => {
+        // Printing needs a picture of the preview, and the browser only allows that if the image's site says so (CORS).
+        // So try: 1. the site itself, asking for that permission; 2. the same image through wsrv.nl, a free image relay
+        // that always gives it; 3. the site without permission: then it shows, but printing falls back to the old way.
+        const tries = [
+          [url, true],
+          ['https://wsrv.nl/?url=' + encodeURIComponent(url), true],
+          [url, false]
+        ];
+        const attempt = n => {
           if (url !== lastUrl) return;
-          say("Couldn't load that image. Is the URL a direct link to an image?", true); lastUrl = '';
+          if (n >= tries.length) {
+            say("Couldn't load that image. Is the URL a direct link to an image?", true); lastUrl = '';
+            return;
+          }
+          const i = new Image();
+          i.referrerPolicy = 'no-referrer';
+          if (tries[n][1]) i.crossOrigin = 'anonymous';
+          i.onload = () => {
+            if (url !== lastUrl) return;
+            img = i;
+            say(tries[n][1] ? '' : "This image's site doesn't allow printing it properly. It may print in the wrong place.", !tries[n][1]);
+            draw();
+          };
+          i.onerror = () => attempt(n + 1);
+          i.src = tries[n][0];
         };
-        i.src = url;
+        attempt(0);
       }
 
       function draw() {
@@ -1058,10 +1076,10 @@
       // that doesn't allow taking a picture of it, fall back to printing the page itself.
       // The picture goes on its own blank page in a hidden frame, and only that frame is printed, so nothing of this
       // page (its layout, the canvas, the fonts) can reach the printer.
-      function doPrint(test) {
+      function doPrint() {
         draw();
         let url = '';
-        try { url = shifted(test === true ? testPicture() : cv); } catch (e) { }
+        try { url = shifted(cv); } catch (e) { }
         if (!url) { window.print(); sendToPrinter(); return; }
         const old = $('printframe');
         if (old) old.parentNode.removeChild(old);
@@ -1088,7 +1106,6 @@
         pic.src = url;
       }
       $('print').onclick = doPrint;
-      $('testprint').onclick = () => doPrint(true);
 
       // The printer doesn't start exactly at the edge of the sticker. Move the printed picture to make up for that.
       // Only the print moves, not the preview. Saved on this computer, so it only has to be set once.
@@ -1111,24 +1128,6 @@
         try { localStorage.setItem('printOffset', JSON.stringify({ x: $('offx').value, y: $('offy').value })); } catch (e) { }
       }));
 
-      // Test label: a frame around the whole sticker, the die-cut label outline, a mark in each corner and a cross in
-      // the middle. The printed label shows if the printer shrinks, moves, crops or turns the picture.
-      function testPicture() {
-        const c = document.createElement('canvas'), g = c.getContext('2d');
-        c.width = W; c.height = H;
-        g.fillStyle = '#fff'; g.fillRect(0, 0, W, H);
-        g.strokeStyle = g.fillStyle = '#000';
-        g.lineWidth = 8; g.strokeRect(4, 4, W - 8, H - 8);
-        const lw = LABEL.w * PX, lh = LABEL.h * PX;
-        g.lineWidth = 3; g.setLineDash([12, 10]); g.strokeRect((W - lw) / 2, (H - lh) / 2, lw, lh); g.setLineDash([]);
-        g.lineWidth = 6; g.beginPath();
-        g.moveTo(W / 2 - 60, H / 2); g.lineTo(W / 2 + 60, H / 2); g.moveTo(W / 2, H / 2 - 60); g.lineTo(W / 2, H / 2 + 60);
-        g.stroke();
-        g.font = '700 64px Arial, sans-serif'; g.textBaseline = 'top';
-        g.textAlign = 'left'; g.fillText('1', 24, 22); g.textBaseline = 'bottom'; g.fillText('3', 24, H - 18);
-        g.textAlign = 'right'; g.fillText('4', W - 24, H - 18); g.textBaseline = 'top'; g.fillText('2', W - 24, 22);
-        return c;
-      }
     }
   </script>
 </body>
