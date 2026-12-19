@@ -1,4 +1,4 @@
-<!DOCTYPE html>
+hopeful<!DOCTYPE html>
 <html lang="en">
 
 <head>
@@ -28,14 +28,25 @@
       font-display: swap
     }
 
+    /* plain colors + a media query instead of light-dark(), which old browsers (Chromium 71) don't know */
     :root {
       color-scheme: light dark;
-      --bg: light-dark(#d5dbe0, #16191c);
-      --panel: light-dark(#fff, #22272b);
-      --ink: light-dark(#111, #eee);
-      --mut: light-dark(#555, #aaa);
-      --line: light-dark(#9aa3ab, #4a535b);
+      --bg: #d5dbe0;
+      --panel: #fff;
+      --ink: #111;
+      --mut: #555;
+      --line: #9aa3ab;
       --acc: #e8251a
+    }
+
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #16191c;
+        --panel: #22272b;
+        --ink: #eee;
+        --mut: #aaa;
+        --line: #4a535b
+      }
     }
 
     * {
@@ -81,10 +92,14 @@
       gap: 16px
     }
 
+    /* margins instead of flex gap (gap in flexbox needs Chrome 84+) */
     .cols .card {
       display: flex;
-      flex-direction: column;
-      gap: 14px
+      flex-direction: column
+    }
+
+    .cols .card>*+* {
+      margin-top: 14px
     }
 
     @media (max-width: 560px) {
@@ -112,8 +127,13 @@
     }
 
     .urlrow {
-      display: flex;
-      gap: 10px
+      display: flex
+    }
+
+    .urlrow>*+*,
+    .seg>*+*,
+    .rot>*+* {
+      margin-left: 10px
     }
 
     #url,
@@ -143,8 +163,7 @@
     }
 
     .seg {
-      display: flex;
-      gap: 10px
+      display: flex
     }
 
     .seg button {
@@ -212,16 +231,14 @@
     }
 
     .rot {
-      display: flex;
-      gap: 10px
+      display: flex
     }
 
     .rot button {
       flex: 1;
       display: flex;
       align-items: center;
-      justify-content: center;
-      gap: 8px
+      justify-content: center
     }
 
     .rot svg {
@@ -246,7 +263,8 @@
     }
 
     #fonts {
-      width: min(1100px, 100vw - 32px);
+      width: 1100px;
+      max-width: calc(100vw - 32px);
       max-height: calc(100vh - 32px);
       padding: 16px;
       border: 0;
@@ -270,6 +288,7 @@
 
     #fontlist {
       display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
       grid-template-columns: repeat(auto-fill, minmax(min(100%, 230px), 1fr));
       gap: 12px
     }
@@ -305,12 +324,13 @@
     .toggle {
       display: flex;
       align-items: center;
-      gap: 12px;
       min-height: 64px;
       font-weight: 600
     }
 
     .toggle input {
+      margin: 0 12px 0 0;
+      flex: none;
       width: 32px;
       height: 32px;
       accent-color: var(--acc)
@@ -354,7 +374,6 @@
         position: relative;
         width: 100%;
         max-width: 640px;
-        aspect-ratio: 89/36;
         background: #fff;
         border-radius: 4px;
         box-shadow: 0 0 0 1px #b8bec4, 0 1px 0 1px #dfe3e6, 0 3px 0 1px #c3c9ce, 0 12px 24px -6px #0004;
@@ -368,9 +387,17 @@
         }
       }
 
+      /* keeps the 89:36 shape; aspect-ratio needs Chrome 88+ */
+      #sticker::before {
+        content: '';
+        display: block;
+        padding-top: 40.4494%
+      }
+
       #cv {
         position: absolute;
-        inset: 0;
+        top: 0;
+        left: 0;
         width: 100%;
         height: 100%;
         display: block
@@ -386,7 +413,10 @@
 
       #ph {
         position: absolute;
-        inset: 0;
+        top: 0;
+        right: 0;
+        bottom: 0;
+        left: 0;
         display: grid;
         place-items: center;
         color: #999;
@@ -406,7 +436,8 @@
       /* the flying label, drawn on top of everything */
       #fly {
         position: fixed;
-        inset: 0;
+        top: 0;
+        left: 0;
         width: 100vw;
         height: 100vh;
         z-index: 30;
@@ -609,6 +640,49 @@
       const STICKER = { w: 89, h: 36 };
       const LABEL = { w: 66, h: 25, r: 2 };
 
+      // ---- For old browsers (the paint machine runs Chromium 71) ----
+      // roundRect on a canvas only exists since Chrome 99.
+      if (!CanvasRenderingContext2D.prototype.roundRect) {
+        CanvasRenderingContext2D.prototype.roundRect = function (x, y, w, h, r) {
+          r = Math.min(+r || 0, w / 2, h / 2);
+          this.moveTo(x + r, y);
+          this.arcTo(x + w, y, x + w, y + h, r);
+          this.arcTo(x + w, y + h, x, y + h, r);
+          this.arcTo(x, y + h, x, y, r);
+          this.arcTo(x, y, x + w, y, r);
+          this.closePath();
+        };
+      }
+      // Before Chrome 77, measureText only gives the width. Then the height of the font is measured once, by drawing
+      // some tall letters and looking at the pixels, and scaled to the size asked for.
+      const HAS_INK = 'actualBoundingBoxAscent' in TextMetrics.prototype;
+      let inkCache = {};
+      function fontInk(css) {
+        if (inkCache[css]) return inkCache[css];
+        const S = 100, c = document.createElement('canvas'), g = c.getContext('2d');
+        c.width = 6 * S; c.height = 3 * S;
+        g.font = css.replace(/\d+(\.\d+)?px/, S + 'px');
+        g.fillStyle = '#000';
+        g.fillText('HÉgjpqyl|', S / 2, 2 * S);
+        const d = g.getImageData(0, 0, c.width, c.height).data;
+        let top = -1, bottom = -1;
+        for (let y = 0; y < c.height; y++) {
+          for (let x = 0; x < c.width; x++) if (d[(y * c.width + x) * 4 + 3] > 40) { if (top < 0) top = y; bottom = y; break; }
+        }
+        const r = top < 0 ? { asc: .8, desc: .22 } : { asc: (2 * S - top) / S, desc: (bottom + 1 - 2 * S) / S };
+        return (inkCache[css] = r);
+      }
+      // Same fields as a modern measureText.
+      function measure(g, text) {
+        const m = g.measureText(text);
+        if (HAS_INK) return m;
+        const size = parseFloat((g.font.match(/(\d+(\.\d+)?)px/) || [0, 16])[1]), f = fontInk(g.font);
+        return {
+          width: m.width, actualBoundingBoxLeft: 0, actualBoundingBoxRight: m.width,
+          actualBoundingBoxAscent: f.asc * size, actualBoundingBoxDescent: f.desc * size
+        };
+      }
+
       const $ = id => document.getElementById(id);
       const cv = $('cv'), ctx = cv.getContext('2d');
       const PX = 300 / 25.4, W = cv.width, H = cv.height;
@@ -703,7 +777,7 @@
           }
           lines.push(line);
         }
-        const m = lines.map(l => ctx.measureText(l)), last = m.length - 1;
+        const m = lines.map(l => measure(ctx, l)), last = m.length - 1;
         const step = size * 1.15, edge = OUTLINE * size, asc = m[0].actualBoundingBoxAscent;
         const ink = m.map(x => [x.actualBoundingBoxLeft, x.actualBoundingBoxRight]);
         return {
@@ -751,7 +825,7 @@
         }
         ctx.save();
         ctx.font = fontCss(font, dot / .03);
-        const m = ctx.measureText(`*${text}*`), gap = 2 * dot;
+        const m = measure(ctx, `*${text}*`), gap = 2 * dot;
         const w = bars * dot, h = Math.ceil(m.actualBoundingBoxAscent + m.actualBoundingBoxDescent) + 2 * gap;
         const x = Math.round(placeX(w, bw)), y = Math.round(placeY(h, bh));
         ctx.fillStyle = '#fff'; ctx.fillRect(x, y, w, h);
@@ -806,7 +880,9 @@
         if (e.target === $('fonts') && (e.clientX < b.left || e.clientX > b.right || e.clientY < b.top || e.clientY > b.bottom)) $('fonts').close();
       };
       $('cleartext').onclick = () => { $('text').value = ''; draw(); $('text').focus(); };
-      document.fonts.addEventListener('loadingdone', draw); // redraw once Rubik has arrived
+      // redraw once Rubik has arrived (and forget font heights measured before the real font was there)
+      if (document.fonts && document.fonts.addEventListener)
+        document.fonts.addEventListener('loadingdone', () => { inkCache = {}; draw(); });
 
       let timer;
       $('url').addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(() => load($('url').value), 500); });
@@ -816,7 +892,7 @@
           const t = (await navigator.clipboard.readText()).trim();
           if (!t) return say('The clipboard is empty.', true);
           $('url').value = t; load(t);
-        } catch { say('Paste was blocked. Hold on the box and choose Paste instead.', true); $('url').focus(); }
+        } catch (e) { say('Paste was blocked. Hold on the box and choose Paste instead.', true); $('url').focus(); }
       };
       $('clear').onclick = () => {
         $('url').value = ''; lastUrl = ''; img = null; rot = 0; say('');
@@ -954,7 +1030,7 @@
         const to = { x: innerWidth, y: innerHeight - gap - w * H / W / 2 - w * .13, w }; // leaves room for the curl to hang down
         let start;
         const frame = now => {
-          start ??= now;
+          if (start === undefined) start = now; // was "start ??= now", a syntax error before Chrome 85 that stopped the whole script
           const t = clamp((now - start) / FLY);
           g.setTransform(dpr, 0, 0, dpr, 0, 0);
           g.clearRect(0, 0, innerWidth, innerHeight);
