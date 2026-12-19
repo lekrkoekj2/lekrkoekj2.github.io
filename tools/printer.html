@@ -360,7 +360,7 @@
 
 <body>
   <main>
-    <h1>Label Printer <small style="font-size:12px;font-weight:400;color:var(--mut)">v5</small></h1>
+    <h1>Label Printer <small style="font-size:12px;font-weight:400;color:var(--mut)">v7</small></h1>
 
     <style>
       .stage {
@@ -608,8 +608,14 @@
             <option value="label">Label</option>
           </select>
         </div>
-        <div><label class="lbl" for="pad">Edge margin: <span id="padv">1</span> mm</label><input id="pad" type="range"
-            min="0" max="5" step="0.5" value="1"></div>
+        <div><label class="lbl" for="pad">Edge margin: <span id="padv">2</span> mm</label><input id="pad" type="range"
+            min="0" max="5" step="0.5" value="2"></div>
+        <div class="grid">
+          <div><label class="lbl" for="offx">Move right: <span id="offxv">0</span> mm</label><input id="offx" type="range"
+              min="-8" max="8" step="0.5" value="0"></div>
+          <div><label class="lbl" for="offy">Move down: <span id="offyv">0</span> mm</label><input id="offy" type="range"
+              min="-8" max="8" step="0.5" value="0"></div>
+        </div>
         <button id="print" type="button" disabled>Print</button>
         <button id="testprint" type="button">Test print</button>
       </div>
@@ -1055,7 +1061,7 @@
       function doPrint(test) {
         draw();
         let url = '';
-        try { url = test === true ? testPicture() : cv.toDataURL('image/png'); } catch (e) { }
+        try { url = shifted(test === true ? testPicture() : cv); } catch (e) { }
         if (!url) { window.print(); sendToPrinter(); return; }
         const old = $('printframe');
         if (old) old.parentNode.removeChild(old);
@@ -1063,12 +1069,13 @@
         f.id = 'printframe';
         f.style.cssText = 'position:fixed;right:0;bottom:0;width:0;height:0;border:0';
         document.body.appendChild(f);
-        const w = STICKER.w + 'mm', h = STICKER.h + 'mm', d = f.contentWindow.document;
+        const d = f.contentWindow.document;
         d.open();
+        // No page size here: the printer's own label size is used, and the picture is stretched to fill it.
         d.write('<!DOCTYPE html><html><head><style>' +
-          '@page{size:' + w + ' ' + h + ';margin:0}' +
-          'html,body{margin:0;padding:0;width:' + w + ';height:' + h + ';overflow:hidden;background:#fff}' +
-          'img{display:block;width:' + w + ';height:' + h + '}' +
+          '@page{margin:0}' +
+          'html,body{margin:0;padding:0;width:100%;height:100%;overflow:hidden;background:#fff}' +
+          'img{display:block;width:100%;height:100%}' +
           '</style></head><body><img alt=""></body></html>');
         d.close();
         const pic = d.querySelector('img');
@@ -1082,6 +1089,27 @@
       }
       $('print').onclick = doPrint;
       $('testprint').onclick = () => doPrint(true);
+
+      // The printer doesn't start exactly at the edge of the sticker. Move the printed picture to make up for that.
+      // Only the print moves, not the preview. Saved on this computer, so it only has to be set once.
+      function shifted(src) {
+        const c = document.createElement('canvas'), g = c.getContext('2d');
+        c.width = W; c.height = H;
+        g.fillStyle = '#fff'; g.fillRect(0, 0, W, H);
+        g.drawImage(src, Math.round(+$('offx').value * PX), Math.round(+$('offy').value * PX));
+        return c.toDataURL('image/png'); // throws if an image from another site is on it; then the page itself is printed
+      }
+      function showOffset() { $('offxv').textContent = $('offx').value; $('offyv').textContent = $('offy').value; }
+      try {
+        const o = JSON.parse(localStorage.getItem('printOffset') || '{}');
+        if (o.x != null) $('offx').value = o.x;
+        if (o.y != null) $('offy').value = o.y;
+      } catch (e) { }
+      showOffset();
+      ['offx', 'offy'].forEach(id => $(id).addEventListener('input', () => {
+        showOffset();
+        try { localStorage.setItem('printOffset', JSON.stringify({ x: $('offx').value, y: $('offy').value })); } catch (e) { }
+      }));
 
       // Test label: a frame around the whole sticker, the die-cut label outline, a mark in each corner and a cross in
       // the middle. The printed label shows if the printer shrinks, moves, crops or turns the picture.
@@ -1099,7 +1127,7 @@
         g.font = '700 64px Arial, sans-serif'; g.textBaseline = 'top';
         g.textAlign = 'left'; g.fillText('1', 24, 22); g.textBaseline = 'bottom'; g.fillText('3', 24, H - 18);
         g.textAlign = 'right'; g.fillText('4', W - 24, H - 18); g.textBaseline = 'top'; g.fillText('2', W - 24, 22);
-        return c.toDataURL('image/png');
+        return c;
       }
     }
   </script>
